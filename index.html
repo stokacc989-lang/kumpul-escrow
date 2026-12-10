@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>KumpulEscrow — group money pots on Cardano</title>
+    <style>
+      :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+      body { max-width: 860px; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
+      h1 { margin-bottom: 0.2rem; }
+      .sub { opacity: 0.75; margin-top: 0; }
+      .card { border: 1px solid #8884; border-radius: 12px; padding: 1rem; margin: 1rem 0; }
+      .row { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; }
+      button { padding: 0.45rem 0.9rem; border-radius: 8px; border: 1px solid #8886; cursor: pointer; }
+      button:disabled { opacity: 0.5; cursor: default; }
+      input { padding: 0.4rem; border-radius: 8px; border: 1px solid #8886; width: 9rem; }
+      .bar { height: 10px; background: #8883; border-radius: 6px; overflow: hidden; }
+      .bar > div { height: 100%; background: #2e7d32; }
+      .mono { font-family: ui-monospace, monospace; font-size: 0.85em; word-break: break-all; }
+      .status { min-height: 1.4em; }
+      .err { color: #c62828; }
+    </style>
+  </head>
+  <body>
+    <h1>KumpulEscrow</h1>
+    <p class="sub">
+      Group money pots on Cardano (preprod). Create a pot, collect pledges,
+      the beneficiary claims if the goal is reached — otherwise everyone
+      refunds their own pledges. Enforced by an Aiken validator gated by the
+      contracts-library Settings protocol.
+    </p>
+
+    <div class="card">
+      <div class="row">
+        <button id="connect">Connect wallet</button>
+        <span id="wallet" class="mono"></span>
+      </div>
+      <p class="status" id="status"></p>
+    </div>
+
+    <div class="card">
+      <h2>Create a pot</h2>
+      <div class="row">
+        <label>Goal (ADA) <input id="goal" type="number" value="10" min="2" step="1" /></label>
+        <label>Deadline (minutes) <input id="minutes" type="number" value="60" min="1" step="1" /></label>
+        <label>First pledge (ADA) <input id="pledge" type="number" value="2" min="2" step="1" /></label>
+        <button id="create">Create pot</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row">
+        <h2 style="margin:0">Pots</h2>
+        <button id="refresh">Refresh</button>
+      </div>
+      <div id="pots"><p>No pots loaded yet.</p></div>
+    </div>
+
+    <p class="mono" id="script"></p>
+    <script type="module" src="main.js"></script>
+  </body>
+</html>
