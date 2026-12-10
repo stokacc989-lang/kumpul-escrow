@@ -59,7 +59,7 @@ async function signAndSubmit(built: BuiltTx): Promise<string> {
 async function poll<T>(
   fn: () => Promise<T>,
   ok: (v: T) => boolean,
-  tries = 60,
+  tries = 300,
   ms = 1000,
 ): Promise<T> {
   let last!: T;
@@ -89,10 +89,23 @@ async function poll<T>(
     const address = await wallet.getChangeAddress();
 
     // Fund from the faucet: a small UTxO usable as collateral + large ones to
-    // spend. NOTE: Yaci's topup amount is in ADA, not lovelace.
-    await provider.addressTopup(address, "10"); // collateral
-    await provider.addressTopup(address, "10000");
-    await provider.addressTopup(address, "10000");
+    // spend. NOTE: Yaci's topup amount is in ADA, not lovelace. A topup can
+    // fail transiently while the faucet's previous topup is still settling,
+    // so retry each one a few times.
+    const topup = async (ada: string) => {
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await provider.addressTopup(address, ada);
+          return;
+        } catch (err) {
+          if (attempt >= 5) throw err;
+          await wait(5000);
+        }
+      }
+    };
+    await topup("10"); // collateral
+    await topup("10000");
+    await topup("10000");
     await poll(
       () => provider.fetchAddressUTxOs(address),
       (utxos) => utxos.length >= 3,

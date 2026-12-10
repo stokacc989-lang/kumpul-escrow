@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
+import axios from "axios";
 import { config as loadDotenv } from "dotenv";
 import {
   BlockfrostProvider,
@@ -124,8 +125,33 @@ export function loadEnv(
   };
 }
 
+/**
+ * Mesh's providers talk through axios's HTTP adapter, whose proxy-tunnel
+ * handling can stall behind slow egress proxies. The fetch adapter (global
+ * fetch, which honours the standard proxy environment) is reliable there, so
+ * point the provider's axios instance at it. No-op where the instance is not
+ * reachable.
+ */
+function useFetchAdapter(provider: ChainProvider): ChainProvider {
+  const instance = (provider as unknown as { _axiosInstance?: typeof axios })._axiosInstance;
+  if (instance) {
+    instance.defaults.adapter = "fetch";
+    instance.defaults.timeout = 120_000;
+    // KoiosProvider's base-URL constructor always sets an Authorization
+    // header, even with no token ("Bearer undefined"), which Koios rejects
+    // with 403. Drop it when it carries no real token.
+    const headers = instance.defaults.headers as Record<string, unknown>;
+    const auth = headers?.Authorization;
+    if (typeof auth === "string" && (auth.includes("undefined") || auth.trim() === "Bearer")) {
+      delete headers.Authorization;
+    }
+  }
+  return provider;
+}
+
 /** Construct the chain provider described by the resolved environment. */
 export function createProvider(config: ProviderConfig): ChainProvider {
+  axios.defaults.timeout = 120_000;
   if (config.kind === "yaci") {
     // Two-arg form wires up the faucet/topup admin API when available.
     return config.adminUrl
@@ -136,10 +162,36 @@ export function createProvider(config: ProviderConfig): ChainProvider {
     // Base-URL form needs no token; Koios' public endpoints are free.
     const host =
       config.network === "mainnet" ? "api.koios.rest" : `${config.network}.koios.rest`;
-    return new KoiosProvider(`https://${host}/api/v1`);
+    const baseUrl = `https://${host}/api/v1`;
+    const provider = useFetchAdapter(new KoiosProvider(baseUrl));
+    // Submit through fetch with retries: a dropped connection mid-submit is
+    // ambiguous, and resubmitting the same bytes is safe (the node answers
+    // "already included" once the transaction lands).
+    provider.submitTx = async (tx: string): Promise<string> => {
+      const bytes = Buffer.from(tx, "hex");
+      let lastError: Error | undefined;
+      for (let attempt = 0; attempt < 4; attempt++) {
+        try {
+          const res = await fetch(`${baseUrl}/submittx`, {
+            method: "POST",
+            headers: { "Content-Type": "application/cbor" },
+            body: bytes,
+          });
+          const text = await res.text();
+          if (res.status === 202) return text.replaceAll('"', "");
+          if (text.includes("already been included")) return "";
+          lastError = new Error(`Koios submittx ${res.status}: ${text.slice(0, 300)}`);
+        } catch (err) {
+          lastError = err as Error;
+        }
+        await new Promise((r) => setTimeout(r, 3000));
+      }
+      throw lastError ?? new Error("Koios submittx failed");
+    };
+    return provider;
   }
   // A URL (not a project id) selects Mesh's custom-endpoint mode.
-  return new BlockfrostProvider(config.url);
+  return useFetchAdapter(new BlockfrostProvider(config.url));
 }
 
 /**

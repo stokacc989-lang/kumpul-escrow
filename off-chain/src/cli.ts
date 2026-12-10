@@ -275,7 +275,9 @@ async function deployRefScript(): Promise<void> {
     [
       output({
         address,
-        value: { lovelace: 5_000_000n },
+        // A reference-script UTxO must carry the minimum ADA for its size
+        // (the escrow script needs roughly 13 ADA on preprod).
+        value: { lovelace: 14_000_000n },
         scriptRef: { code: scripts.escrowScript, version: "V3" },
         label: "refScript",
       }),

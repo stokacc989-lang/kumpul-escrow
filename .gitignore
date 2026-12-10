@@ -23,3 +23,11 @@ off-chain/.env
 # OS
 .DS_Store
 Thumbs.db
+
+# Devnet runtime output
+devnet/.yaci-devnet.log
+devnet/logs/
+# Aiken writes its own plutus.json next to the sources; the committed copy is
+# blueprint/plutus.json.
+on-chain/plutus.json
+devnet/yaci-cli.history
