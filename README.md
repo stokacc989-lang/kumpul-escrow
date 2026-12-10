@@ -18,6 +18,13 @@ money:
 The name comes from the Indonesian word *kumpul* — to gather, to collect
 together.
 
+**Try it live:** the dApp is hosted at
+[stokacc989-lang.github.io/kumpul-escrow](https://stokacc989-lang.github.io/kumpul-escrow/)
+(preprod; connect a CIP-30 wallet set to the preprod network). A short
+pitch deck is in [`pitch/kumpul-escrow-pitch.pdf`](pitch/kumpul-escrow-pitch.pdf).
+
+![The KumpulEscrow dApp: connect a wallet, create a pot, and watch pledges accumulate](docs/img/dapp-home.png)
+
 ## Team
 
 - Treza Junianto (solo) — junikovlak@gmail.com, GitHub
@@ -98,7 +105,11 @@ just frontend  # build the dApp and serve it at http://localhost:5173
 
 The frontend talks to Cardano preprod. Open it with a CIP-30 wallet (Lace,
 Eternl, …) set to the preprod network, connect, and you can create pots,
-pledge, claim, and refund. By default it reads the chain through the public
+pledge, claim, and refund. The same build is hosted on GitHub Pages at
+[stokacc989-lang.github.io/kumpul-escrow](https://stokacc989-lang.github.io/kumpul-escrow/)
+— no local setup needed to try it.
+
+![The dApp at phone width](docs/img/dapp-mobile.png) By default it reads the chain through the public
 Koios preprod API, which needs no key. To use your own Blockfrost project
 instead, set `BLOCKFROST_API_KEY` in the environment before building (see
 [`.env.example`](.env.example)).
@@ -133,6 +144,8 @@ kumpul-escrow/
 ├── devnet/           # Yaci DevKit local devnet + integration tests
 ├── blueprint/        # CIP-57 Plutus blueprint produced by the on-chain build
 ├── spec/             # protocol specification
+├── pitch/            # pitch deck PDF for the hackathon submission
+├── docs/img/         # dApp screenshots used in this README and the pitch
 └── .env.example      # provider configuration (Blockfrost / Koios / devnet)
 ```
 
