@@ -1,0 +1,25 @@
+{
+  "dependencies": {
+    "@meshsdk/core": "2.0.1",
+    "kumpul-escrow-off-chain": "file:../off-chain"
+  },
+  "description": "KumpulEscrow dApp frontend (CIP-30 wallet, Cardano preprod)",
+  "devDependencies": {
+    "buffer": "^6.0.3",
+    "crypto-browserify": "^3.12.1",
+    "esbuild": "^0.24.0",
+    "events": "^3.3.0",
+    "process": "^0.11.10",
+    "stream-browserify": "^3.0.0",
+    "typescript": "^5.0.0",
+    "util": "^0.12.5"
+  },
+  "name": "kumpul-escrow-frontend",
+  "scripts": {
+    "sync-deployment": "node scripts/sync-deployment.mjs",
+    "build": "node scripts/sync-deployment.mjs && node scripts/build.mjs",
+    "serve": "node server.mjs"
+  },
+  "type": "module",
+  "version": "0.0.0"
+}

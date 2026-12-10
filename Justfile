@@ -49,3 +49,8 @@ clean:
     just -f devnet/Justfile clean
     rm -f blueprint/plutus.json
     @echo '{{BOLD + GREEN}}✓ Clean complete{{NORMAL}}'
+
+# --- Frontend (CIP-30 dApp, preprod) ---
+# One command: build the off-chain library + frontend and serve it.
+frontend:
+    @just -f frontend/Justfile dev
