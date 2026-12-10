@@ -1,6 +1,12 @@
+import { existsSync, writeFileSync } from "node:fs";
+
+import { MeshWallet, output, TxBuilder } from "@meshsdk/core";
+
 import { getBundledValidators, hasBundledBlueprint } from "./contract.js";
 import {
+  createEscrowContractFromEnv,
   createGiftCardContractFromEnv,
+  createProvider,
   createWalletFromEnv,
   DEPLOYMENT_FILE,
   type GiftCardEnv,
@@ -35,10 +41,11 @@ async function printStatus(): Promise<void> {
     return;
   }
 
-  const { giftCard, redeem } = getBundledValidators();
+  const { giftCard, redeem, escrow } = getBundledValidators();
   console.log("Bundled on-chain blueprint:");
   console.log(`  gift_card (mint):  ${giftCard.length} hex chars`);
   console.log(`  redeem    (spend): ${redeem.length} hex chars`);
+  console.log(`  kumpul_escrow:     ${escrow.length} hex chars`);
   console.log("");
 
   const env = loadEnv();
@@ -201,6 +208,169 @@ async function redeem(createTxHash: string): Promise<void> {
   console.log(`  tx: ${txHash}`);
 }
 
+const ada = (lovelace: bigint) => `${Number(lovelace) / 1_000_000} ADA`;
+
+async function connectEscrow() {
+  const env = requireEnv();
+  const deployment = loadDeployment();
+  if (deployment === null) {
+    throw new Error(
+      `No Settings instance (${DEPLOYMENT_FILE} missing). Launch one first: ` +
+        "npx tsx src/cli.ts settings-init",
+    );
+  }
+  return createEscrowContractFromEnv({ env, deployment });
+}
+
+async function walletNew(): Promise<void> {
+  if (existsSync(".env.local")) {
+    throw new Error(".env.local already exists; refusing to overwrite a wallet");
+  }
+  const env = loadEnv();
+  const network = (process.env.CARDANO_NETWORK ?? "preprod") as
+    | "preview"
+    | "preprod"
+    | "mainnet";
+  const provider = createProvider({
+    kind: "koios",
+    network: network === "mainnet" ? "mainnet" : network,
+  });
+  const brewed = MeshWallet.brew();
+  const words = Array.isArray(brewed) ? brewed : brewed.split(/\s+/);
+  const wallet = new MeshWallet({
+    networkId: network === "mainnet" ? 1 : 0,
+    fetcher: provider,
+    submitter: provider,
+    key: { type: "mnemonic", words },
+  });
+  await wallet.init();
+  const address = await wallet.getChangeAddress();
+  writeFileSync(
+    ".env.local",
+    `CARDANO_NETWORK=${network}\nMNEMONIC="${words.join(" ")}"\n`,
+    { mode: 0o600 },
+  );
+  console.log("Fresh testnet wallet created; mnemonic saved to .env.local (gitignored).");
+  console.log(`  address: ${address}`);
+  console.log("Fund it from the preprod faucet: https://faucet.cardano.org");
+  void env;
+}
+
+async function escrowAddress(): Promise<void> {
+  const { escrow } = await connectEscrow();
+  const scripts = escrow.getScripts();
+  console.log(`KumpulEscrow script hash:    ${scripts.scriptHash}`);
+  console.log(`KumpulEscrow script address: ${scripts.scriptAddress}`);
+}
+
+async function deployRefScript(): Promise<void> {
+  const { escrow, wallet, provider } = await connectEscrow();
+  const scripts = escrow.getScripts();
+  const address = await wallet.getChangeAddress();
+  const builder = new TxBuilder({
+    network: await resolveNetwork(requireEnv(), provider),
+    provider,
+  });
+  const built = await builder.build(
+    [
+      output({
+        address,
+        value: { lovelace: 5_000_000n },
+        scriptRef: { code: scripts.escrowScript, version: "V3" },
+        label: "refScript",
+      }),
+    ],
+    { payer: wallet },
+  );
+  await built.sign();
+  await built.submit();
+  await waitForTx(provider, built.txHash, address);
+  console.log("KumpulEscrow reference script deployed.");
+  console.log(`  tx: ${built.txHash}`);
+  console.log(`  script address: ${scripts.scriptAddress}`);
+}
+
+async function potCreate(goalAda: string, deadlineMinutes: string, pledgeAda: string) {
+  const { escrow, wallet, provider } = await connectEscrow();
+  const address = await wallet.getChangeAddress();
+  await topupOnDevnet(provider, address, "10000");
+  const deadline = BigInt(Date.now() + Number(deadlineMinutes) * 60_000);
+  const built = await escrow.createPot({
+    goal: BigInt(Math.round(Number(goalAda) * 1_000_000)),
+    deadline,
+    firstPledge: BigInt(Math.round(Number(pledgeAda) * 1_000_000)),
+  });
+  await built.sign();
+  await built.submit();
+  await waitForTx(provider, built.txHash, address);
+  console.log("Pot created.");
+  console.log(`  tx: ${built.txHash}`);
+  console.log(`  goal: ${goalAda} ADA, deadline: ${new Date(Number(deadline)).toISOString()}`);
+  console.log(`Pledge with:  npx tsx src/cli.ts pot-pledge ${built.txHash} <ada>`);
+}
+
+async function potList(): Promise<void> {
+  const { escrow } = await connectEscrow();
+  const pots = await escrow.listPots();
+  if (pots.length === 0) {
+    console.log("No pots at the script address yet.");
+    return;
+  }
+  for (const pot of pots) {
+    const status =
+      Date.now() <= Number(pot.deadline)
+        ? "open for pledges"
+        : pot.total >= pot.goal
+          ? "goal reached — claimable"
+          : "goal missed — refundable";
+    console.log(
+      `pot ${pot.utxo.input.txHash}#${pot.utxo.input.outputIndex}: ` +
+        `${ada(pot.total)} / ${ada(pot.goal)} (${pot.pledges.length} pledges), ` +
+        `deadline ${new Date(Number(pot.deadline)).toISOString()} — ${status}`,
+    );
+  }
+}
+
+async function potFromTx(txHash: string) {
+  const { escrow, wallet, provider } = await connectEscrow();
+  const utxo = await escrow.getPotUtxo(txHash);
+  if (utxo === undefined) throw new Error(`No pot UTxO found in tx ${txHash}`);
+  return { escrow, wallet, provider, utxo };
+}
+
+async function potPledge(txHash: string, pledgeAda: string) {
+  const { escrow, wallet, provider, utxo } = await potFromTx(txHash);
+  const built = await escrow.pledge(
+    utxo,
+    BigInt(Math.round(Number(pledgeAda) * 1_000_000)),
+  );
+  await built.sign();
+  await built.submit();
+  await waitForTx(provider, built.txHash, await wallet.getChangeAddress());
+  console.log(`Pledged ${pledgeAda} ADA.`);
+  console.log(`  tx: ${built.txHash}`);
+}
+
+async function potClaim(txHash: string) {
+  const { escrow, wallet, provider, utxo } = await potFromTx(txHash);
+  const built = await escrow.claim(utxo);
+  await built.sign();
+  await built.submit();
+  await waitForTx(provider, built.txHash, await wallet.getChangeAddress());
+  console.log("Pot claimed by the beneficiary.");
+  console.log(`  tx: ${built.txHash}`);
+}
+
+async function potRefund(txHash: string) {
+  const { escrow, wallet, provider, utxo } = await potFromTx(txHash);
+  const built = await escrow.refund(utxo);
+  await built.sign();
+  await built.submit();
+  await waitForTx(provider, built.txHash, await wallet.getChangeAddress());
+  console.log("Pledges refunded.");
+  console.log(`  tx: ${built.txHash}`);
+}
+
 async function main(): Promise<void> {
   const [command, ...args] = process.argv.slice(2);
 
@@ -235,10 +405,42 @@ async function main(): Promise<void> {
       }
       await redeem(args[0]!);
       break;
+    case "wallet-new":
+      await walletNew();
+      break;
+    case "escrow-address":
+      await escrowAddress();
+      break;
+    case "deploy-refscript":
+      await deployRefScript();
+      break;
+    case "pot-create":
+      if (args.length < 3) {
+        throw new Error("usage: pot-create <goalAda> <deadlineMinutes> <firstPledgeAda>");
+      }
+      await potCreate(args[0]!, args[1]!, args[2]!);
+      break;
+    case "pot-list":
+      await potList();
+      break;
+    case "pot-pledge":
+      if (args.length < 2) throw new Error("usage: pot-pledge <potTxHash> <ada>");
+      await potPledge(args[0]!, args[1]!);
+      break;
+    case "pot-claim":
+      if (args.length < 1) throw new Error("usage: pot-claim <potTxHash>");
+      await potClaim(args[0]!);
+      break;
+    case "pot-refund":
+      if (args.length < 1) throw new Error("usage: pot-refund <potTxHash>");
+      await potRefund(args[0]!);
+      break;
     default:
       throw new Error(
         `Unknown command "${command}". ` +
-          "Use: status | settings-init | pause | unpause | create | redeem",
+          "Use: status | settings-init | pause | unpause | create | redeem | " +
+          "wallet-new | escrow-address | deploy-refscript | pot-create | " +
+          "pot-list | pot-pledge | pot-claim | pot-refund",
       );
   }
 }

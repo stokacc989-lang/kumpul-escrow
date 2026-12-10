@@ -4,12 +4,14 @@ import { config as loadDotenv } from "dotenv";
 import {
   BlockfrostProvider,
   customNetwork,
+  KoiosProvider,
   MeshWallet,
   type NetworkInput,
   YaciProvider,
 } from "@meshsdk/core";
 
 import { GiftCardContract } from "./contract.js";
+import { EscrowContract } from "./escrow.js";
 import { chainTime, ProtocolSettings, type SettingsDeployment } from "./settings.js";
 
 // Node-only helpers: reading configuration from the environment, persisting the
@@ -34,11 +36,12 @@ const demeterUrl = (network: Network, apiKey: string) =>
 //     needed, and the devnet's faucet (YACI_ADMIN_URL) can fund wallets.
 //   • INDEXER_URL absent → Demeter's Blockfrost-compatible API, which needs
 //     DEMETER_API_KEY.
-export type ChainProvider = BlockfrostProvider | YaciProvider;
+export type ChainProvider = BlockfrostProvider | YaciProvider | KoiosProvider;
 
 export type ProviderConfig =
   | { kind: "yaci"; url: string; adminUrl?: string }
-  | { kind: "blockfrost"; url: string };
+  | { kind: "blockfrost"; url: string }
+  | { kind: "koios"; network: "preprod" | "preview" | "mainnet"; token?: string };
 
 export type GiftCardEnv = {
   network: Network;
@@ -77,17 +80,32 @@ export function loadEnv(
   if (!(network in NETWORK_IDS))
     missing.push("CARDANO_NETWORK (one of preview|preprod|mainnet)");
 
-  // The connection seam: a local devnet (INDEXER_URL) wins over Demeter.
+  // The connection seam: a local devnet (INDEXER_URL) wins; then an explicit
+  // Blockfrost project id (BLOCKFROST_API_KEY) or Demeter key; otherwise the
+  // public Koios API for the network (free, no key; KOIOS_TOKEN optional).
   let provider: ProviderConfig;
   if (indexerUrl) {
     const adminUrl = (process.env.YACI_ADMIN_URL ?? "").trim();
     provider = { kind: "yaci", url: indexerUrl, adminUrl: adminUrl || undefined };
-  } else {
-    const apiKey = (process.env.DEMETER_API_KEY ?? "").trim();
-    if (!apiKey) missing.push("DEMETER_API_KEY (or start a local devnet: INDEXER_URL)");
+  } else if ((process.env.BLOCKFROST_API_KEY ?? "").trim()) {
+    // A project id (not a URL) selects Blockfrost's hosted API.
     provider = {
       kind: "blockfrost",
-      url: demeterUrl(network in NETWORK_IDS ? network : "preview", apiKey),
+      url: (process.env.BLOCKFROST_API_KEY ?? "").trim(),
+    };
+  } else if ((process.env.DEMETER_API_KEY ?? "").trim()) {
+    provider = {
+      kind: "blockfrost",
+      url: demeterUrl(
+        network in NETWORK_IDS ? network : "preview",
+        (process.env.DEMETER_API_KEY ?? "").trim(),
+      ),
+    };
+  } else {
+    provider = {
+      kind: "koios",
+      network: network in NETWORK_IDS ? network : "preview",
+      token: (process.env.KOIOS_TOKEN ?? "").trim() || undefined,
     };
   }
 
@@ -113,6 +131,12 @@ export function createProvider(config: ProviderConfig): ChainProvider {
     return config.adminUrl
       ? new YaciProvider(config.url, config.adminUrl)
       : new YaciProvider(config.url);
+  }
+  if (config.kind === "koios") {
+    // Base-URL form needs no token; Koios' public endpoints are free.
+    const host =
+      config.network === "mainnet" ? "api.koios.rest" : `${config.network}.koios.rest`;
+    return new KoiosProvider(`https://${host}/api/v1`);
   }
   // A URL (not a project id) selects Mesh's custom-endpoint mode.
   return new BlockfrostProvider(config.url);
@@ -226,6 +250,34 @@ export async function createGiftCardContractFromEnv(options: {
   });
 
   return { contract, settings, wallet, provider };
+}
+
+/**
+ * Wire up the provider, the wallet, the Settings instance in `deployment`, and
+ * a KumpulEscrow contract gated by it.
+ */
+export async function createEscrowContractFromEnv(options: {
+  env: GiftCardEnv;
+  deployment: SettingsDeployment;
+}): Promise<{
+  escrow: EscrowContract;
+  settings: ProtocolSettings;
+  wallet: MeshWallet;
+  provider: ChainProvider;
+}> {
+  const { env, deployment } = options;
+  const { wallet, provider } = await createWalletFromEnv(env);
+  const network = await resolveNetwork(env, provider);
+
+  const settings = new ProtocolSettings({ provider, wallet, network, deployment });
+  const escrow = new EscrowContract({
+    provider,
+    network,
+    wallet,
+    settings: settings.ref,
+  });
+
+  return { escrow, settings, wallet, provider };
 }
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));

@@ -49,12 +49,14 @@ export type Blueprint = {
   [key: string]: unknown;
 };
 
-/** The two compiled validators the GiftCard flow needs. */
+/** The compiled validators the GiftCard and KumpulEscrow flows need. */
 export type GiftCardValidators = {
   /** Compiled code of the `gift_card` minting policy. */
   giftCard: string;
   /** Compiled code of the `redeem` spending validator. */
   redeem: string;
+  /** Compiled code of the `kumpul_escrow` spending validator. */
+  escrow: string;
 };
 
 /** A reference to the seed UTxO that parameterises a gift card. */
@@ -104,11 +106,12 @@ export function findValidator(blueprint: Blueprint, suffix: string): string {
   return validator.compiledCode;
 }
 
-/** Pull the gift_card (mint) and redeem (spend) validators out of a blueprint. */
+/** Pull the gift_card, redeem and kumpul_escrow validators out of a blueprint. */
 export function getGiftCardValidators(blueprint: Blueprint): GiftCardValidators {
   return {
     giftCard: findValidator(blueprint, "gift_card.mint"),
     redeem: findValidator(blueprint, "redeem.spend"),
+    escrow: findValidator(blueprint, "kumpul_escrow.spend"),
   };
 }
 
